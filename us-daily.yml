@@ -1,0 +1,98 @@
+name: US Daily 빌드
+
+on:
+  # 정시 실행은 외부 스케줄러(cron-job.org 등)가 GitHub API로 이 워크플로를 호출해서 맡는다.
+  # GitHub 자체 cron(아래 schedule)은 수 시간씩 밀리거나 빠지는 일이 잦아 '예비'로만 둔다.
+  # 같은 날 두 번 돌면 scripts/guard.py 가 건너뛴다.
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '오늘 이미 갱신됐어도 다시 빌드'
+        type: boolean
+        default: false
+      force_details:
+        description: '기업 상세(재무) 캐시 전체 재수집'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '37 21 * * *'   # 06:37 KST (예비)
+    - cron: '7 22 * * *'    # 07:07 KST (예비)
+    - cron: '43 23 * * *'   # 08:43 KST (예비)
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: us-daily
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 중복 실행 판정
+        id: guard
+        env:
+          FORCE: ${{ github.event.inputs.force }}
+        run: python3 scripts/guard.py >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v5
+        if: steps.guard.outputs.skip != 'true'
+        with:
+          python-version: '3.12'
+
+      - name: 일봉 캐시 복원
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache
+          key: usdaily-hist-${{ github.run_id }}
+          restore-keys: usdaily-hist-
+
+      - name: 데이터 수집 · 페이지 빌드
+        if: steps.guard.outputs.skip != 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FORCE_DETAILS: ${{ github.event.inputs.force_details }}
+          SEC_UA: ${{ vars.SEC_UA }}
+          MIN_MCAP_USD: ${{ vars.MIN_MCAP_USD }}
+          PYTHONUNBUFFERED: '1'
+        run: python3 scripts/build.py
+
+      - name: 일봉 캐시 저장
+        if: always() && steps.guard.outputs.skip != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache
+          key: usdaily-hist-${{ github.run_id }}
+
+      - name: 데이터 커밋
+        if: steps.guard.outputs.skip != 'true'
+        run: |
+          git config user.name  "us-daily-bot"
+          git config user.email "us-daily-bot@users.noreply.github.com"
+          git add -A data
+          if git diff --staged --quiet; then echo "변경 없음"; exit 0; fi
+          git commit -q -m "데이터 갱신 $(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M KST')"
+          for i in 1 2 3; do git push && break; git pull --rebase -q || true; sleep 5; done
+
+      - uses: actions/configure-pages@v5
+        if: steps.guard.outputs.skip != 'true'
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.guard.outputs.skip != 'true'
+        with:
+          path: _site
+
+      - name: Pages 배포
+        id: deploy
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/deploy-pages@v4
