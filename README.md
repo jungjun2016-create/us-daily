@@ -16,7 +16,7 @@ GitHub Actions의 `schedule`(cron)은 몇 시간씩 늦게 돌거나 아예 건�
 
 1. **정시 실행 = 외부 스케줄러 → `workflow_dispatch` API 호출** (지연 없이 즉시 실행)
 2. **예비 = GitHub cron** 06:37 / 07:07 / 08:43 KST
-3. `scripts/guard.py`가 "오늘 06:00 KST 이후 이미 정상 빌드"면 건너뛴다 → 몇 번 호출돼도 하루 한 번만 돈다
+3. `guard.py`가 "오늘 06:00 KST 이후 이미 정상 빌드"면 건너뛴다 → 몇 번 호출돼도 하루 한 번만 돈다
 4. 빌드 결과는 커밋을 거치지 않고 **Pages에 바로 배포**(actions/deploy-pages)
 
 ### 외부 스케줄러 설정 (cron-job.org, 무료)
@@ -48,16 +48,18 @@ Actions → `US Daily 빌드` → **Run workflow** (`force` 체크 = 오늘 이�
 - 재무: SEC EDGAR XBRL(companyfacts, 10-K 인스턴스) → 외국기업 등은 Yahoo fundamentals
 - 어느 단계가 실패해도 가능한 데이터로 페이지를 만들고, 상단 배너와 하단 「데이터 상태」에 표시
 
-## 구성
+## 구성 (웹 업로드가 쉽도록 모든 파일을 최상위에 둔 평면 구조)
 | 경로 | 역할 |
 |---|---|
-| `scripts/build.py` | 전체 빌드 오케스트레이션 → `data/`, `_site/` |
-| `scripts/market.py` | 세션 달력·지수·유니버스·일봉 캐시·신고/신저가·밸류에이션·ETF |
-| `scripts/fin.py` | SEC XBRL 손익/재무상태/사업부문, Yahoo 폴백 |
-| `scripts/news.py` | RSS·Google News·Reddit·StockTwits 수집과 종목/테마 매칭 |
-| `scripts/llm.py` | (선택) Anthropic API — 섹터 브리핑, BM 한글 요약 |
-| `scripts/themes.py` | 테마 분류 규칙·대표 ETF |
-| `site/` | 페이지 (index.html, app.js) |
-| `data/co/*.json` | 기업 상세 캐시(실적 발표 후·45일 경과 시 갱신) |
-| `data/archive/*.json` | 세션별 리포트 보관(페이지 상단 드롭다운) |
-| `tests/mock_run.py` | 네트워크 없이 합성 데이터로 전체 빌드 테스트 |
+| `build.py` | 전체 빌드 오케스트레이션 → `data/`, `_site/` |
+| `market.py` | 세션 달력·지수·유니버스·일봉 캐시·신고/신저가·밸류에이션·ETF |
+| `fin.py` | SEC XBRL 손익/재무상태/사업부문, Yahoo 폴백 |
+| `news.py` | RSS·Google News·Reddit·StockTwits 수집과 종목/테마 매칭 |
+| `llm.py` | (선택) Anthropic API — 섹터 브리핑, BM 한글 요약 |
+| `themes.py` | 테마 분류 규칙·대표 ETF |
+| `net.py` | HTTP·Yahoo·TradingView·Nasdaq 클라이언트 |
+| `guard.py` | 하루 중복 실행 방지 |
+| `index.html`, `app.js` | 페이지 |
+| `.github/workflows/us-daily.yml` | 워크플로 (반드시 이 경로) |
+| `data/co/*.json` | 기업 상세 캐시(봇이 생성, 실적 발표 후·45일 경과 시 갱신) |
+| `data/archive/*.json` | 세션별 리포트 보관(봇이 생성, 페이지 상단 드롭다운) |

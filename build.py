@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 """US Market Daily 빌드 — 데이터 수집 → data/ 갱신 → _site/ 조립.
 
-    python3 scripts/build.py            # 정상 빌드
-    python3 scripts/build.py --force-details   # 기업 상세 캐시 전부 재수집
+    python3 build.py                  # 정상 빌드
+    python3 build.py --force-details  # 기업 상세 캐시 전부 재수집
 
 어떤 단계가 실패해도 가능한 데이터로 페이지를 만든다. (리스트가 하나도 없을 때만 실패 종료)
 """
@@ -24,12 +24,12 @@ import market   # noqa: E402
 import news     # noqa: E402
 from themes import THEMES, THEME_NAME, THEME_ETF, EXTRA_ETFS  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.abspath(__file__))   # 모든 파일이 레포 최상위에 있는 평면 구조
 DATA = os.path.join(ROOT, 'data')
 CO = os.path.join(DATA, 'co')
 ARCH = os.path.join(DATA, 'archive')
 CACHE = os.path.join(ROOT, '.cache')
-SITE = os.path.join(ROOT, 'site')
+SITE_FILES = ['index.html', 'app.js']
 OUT = os.path.join(ROOT, '_site')
 KST = timezone(timedelta(hours=9))
 
@@ -360,7 +360,9 @@ def main():
     # 산출물
     if os.path.exists(OUT):
         shutil.rmtree(OUT)
-    shutil.copytree(SITE, OUT)
+    os.makedirs(OUT)
+    for f in SITE_FILES:
+        shutil.copy(os.path.join(ROOT, f), os.path.join(OUT, f))
     jdump(latest, os.path.join(OUT, 'data', 'latest.json'))
     arch = {k: latest[k] for k in ('meta', 'indices', 'counts', 'breadth', 'themes', 'brief', 'theme_names', 'etfs_extra')}
     arch['lists'] = {k: [{kk: vv for kk, vv in x.items() if kk not in ('sp', 'nx')} for x in v] for k, v in latest['lists'].items()}
