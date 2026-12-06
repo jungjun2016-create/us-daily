@@ -174,6 +174,8 @@ def main():
                   default={'ape': [], 'posts': [], 'st': []})
 
     # 기업 상세
+    probe = step('SEC 접속 점검', fin.sec_probe, status, default={}) or {}
+    status['sec_probe'] = ' / '.join(f'{k}.sec.gov {v}' for k, v in probe.items())
     tm = step('SEC 티커맵', lambda: fin.ticker_map(os.path.join(DATA, 'sec_tickers.json')), status, default=({}, 'step 실패'))
     tmap, sec_err = tm if isinstance(tm, tuple) else (tm or {}, None)
     status['sec'] = f'티커맵 {len(tmap):,}개' + (f' (오류: {sec_err})' if sec_err else '')
@@ -193,7 +195,8 @@ def main():
         if age >= DETAIL_MAX_AGE:
             return True
         cik = tmap.get(t.upper()) or tmap.get(t.replace('.', '-').upper())
-        if cik and 'SEC' not in (d.get('src') or '') and \
+        cik = cik or d.get('cik')
+        if cik and fin.SEC_OK['data'] and 'SEC' not in (d.get('src') or '') and \
                 datetime.now(timezone.utc) - upd > timedelta(hours=20):
             return True       # SEC 대상인데 지난번에 SEC를 못 받은 종목은 다음 날 다시 시도
         earn = (by_t.get(t) or {}).get('earn')

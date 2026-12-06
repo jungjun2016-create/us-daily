@@ -194,26 +194,37 @@ def y_summary(sym, modules=('assetProfile', 'price', 'summaryDetail', 'defaultKe
     return res[0] if res else {}
 
 
-def y_timeseries(sym, types, start_ts=1514764800):
-    """fundamentals-timeseries → {type: [(asOfDate, value, currency)]}"""
+def y_timeseries(sym, types, start_ts=1483142400):
+    """fundamentals-timeseries → {type: [(asOfDate, value, currency)]}
+    연간·분기·TTM을 한 번에 요청하면 연간이 최신 1개로 잘리는 경우가 있어 주기별로 나눠 요청한다."""
     end = int(time.time()) + 86400
-    j = y_get('/ws/fundamentals-timeseries/v1/finance/timeseries/' + urllib.parse.quote(sym),
-              {'symbol': sym, 'type': ','.join(types), 'period1': start_ts, 'period2': end,
-               'merge': 'false', 'padTimeSeries': 'true'}, tries=3)
+    groups = {}
+    for t in types:
+        key = 'annual' if t.startswith('annual') else ('quarterly' if t.startswith('quarterly') else 'other')
+        groups.setdefault(key, []).append(t)
     out = {}
-    for r in (j.get('timeseries') or {}).get('result') or []:
-        typ = ((r.get('meta') or {}).get('type') or [None])[0]
-        if not typ or typ not in r:
+    for key, tlist in groups.items():
+        try:
+            j = y_get('/ws/fundamentals-timeseries/v1/finance/timeseries/' + urllib.parse.quote(sym),
+                      {'symbol': sym, 'type': ','.join(tlist), 'period1': start_ts, 'period2': end,
+                       'lang': 'en-US', 'region': 'US'}, tries=3)
+        except Exception as e:
+            print(f'  [yahoo ts] {sym} {key} 실패: {str(e)[:80]}')
             continue
-        rows = []
-        for it in r.get(typ) or []:
-            if not it:
+        for r in (j.get('timeseries') or {}).get('result') or []:
+            typ = ((r.get('meta') or {}).get('type') or [None])[0]
+            if not typ or typ not in r:
                 continue
-            rv = (it.get('reportedValue') or {}).get('raw')
-            if rv is None:
-                continue
-            rows.append((it.get('asOfDate'), rv, it.get('currencyCode')))
-        out[typ] = rows
+            rows = []
+            for it in r.get(typ) or []:
+                if not it:
+                    continue
+                rv = (it.get('reportedValue') or {}).get('raw')
+                if rv is None:
+                    continue
+                rows.append((it.get('asOfDate'), rv, it.get('currencyCode')))
+            if len(rows) >= len(out.get(typ, [])):
+                out[typ] = rows
     return out
 
 

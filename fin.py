@@ -22,6 +22,22 @@ _sec_lock = threading.Lock()
 _sec_last = [0.0]
 _ua_i = [0]
 SEC_STATS = {'ok': 0, 'fail': 0, 'last_err': None}
+# 빌드 시작 때 sec_probe()가 채운다. GitHub 러너 IP가 SEC에 막히면 SEC 호출을 건너뛰고 Yahoo로 간다.
+SEC_OK = {'data': True, 'www': True}
+
+
+def sec_probe():
+    res = {}
+    for key, url in (('data', 'https://data.sec.gov/submissions/CIK0000320193.json'),
+                     ('www', 'https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/index.json')):
+        try:
+            sec_get(url, tries=1)
+            SEC_OK[key] = True
+            res[key] = 'OK'
+        except Exception as e:
+            SEC_OK[key] = False
+            res[key] = str(e)[:90]
+    return res
 
 
 def sec_get(url, as_json=True, tries=4):
@@ -657,7 +673,13 @@ def build_company(t, ysym, cik, prev=None, want_seg=True):
     notes = []
     # 1) 프로필
     try:
-        s = net.y_summary(ysym, modules=('assetProfile', 'price'))
+        s = net.y_summary(ysym, modules=('assetProfile', 'price', 'secFilings'))
+        if not cik:
+            for fl in ((s.get('secFilings') or {}).get('filings') or []):
+                m = re.search(r'_(\d{3,10})(?:$|[?#/])', fl.get('edgarUrl') or '')
+                if m:
+                    cik = int(m.group(1))
+                    break
         ap = s.get('assetProfile') or {}
         pr = s.get('price') or {}
         prof = out.get('profile') or {}
@@ -671,7 +693,7 @@ def build_company(t, ysym, cik, prev=None, want_seg=True):
         notes.append(f'프로필 실패: {str(e)[:80]}')
     # 2) 재무
     F, sub_err = None, None
-    if cik:
+    if cik and SEC_OK['data']:
         try:
             cf = sec_get(f'https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json')
             F = Facts.from_companyfacts(cf)
@@ -679,6 +701,8 @@ def build_company(t, ysym, cik, prev=None, want_seg=True):
             sub_err = str(e)[:80]
     if cik and sub_err:
         notes.append(f'SEC 실패: {sub_err}')
+    elif cik and not SEC_OK['data']:
+        notes.append('SEC 서버가 GitHub 실행 환경을 차단 → Yahoo 재무로 대체')
     elif cik and F is None:
         notes.append('SEC XBRL에 손익 데이터 없음')
     tables = build_tables(F) if F else None
@@ -698,7 +722,7 @@ def build_company(t, ysym, cik, prev=None, want_seg=True):
     if tables:
         out.update(tables)
     # 3) 사업부문
-    if cik and want_seg and F:
+    if cik and want_seg and F and SEC_OK['www']:
         try:
             seg = segments(cik, F.label_of, cached=out.get('seg'))
             if seg:
