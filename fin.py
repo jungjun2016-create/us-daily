@@ -14,37 +14,90 @@ from datetime import date, datetime, timedelta, timezone
 
 import net
 
-SEC_UA = os.environ.get('SEC_UA') or 'US-Daily-Dashboard research jungjun2016-create@users.noreply.github.com'
+# SEC 권장 형식: "회사(앱)명 연락처이메일". 403이면 다른 선언형 UA로 한 번 더 시도한다.
+SEC_UAS = [u for u in (os.environ.get('SEC_UA'),
+                       'UsDailyDashboard jungjun2016-create@users.noreply.github.com',
+                       'jungjun2016-create us-daily-dashboard/1.0 (jungjun2016-create@users.noreply.github.com)') if u]
 _sec_lock = threading.Lock()
 _sec_last = [0.0]
+_ua_i = [0]
+SEC_STATS = {'ok': 0, 'fail': 0, 'last_err': None}
 
 
 def sec_get(url, as_json=True, tries=4):
-    with _sec_lock:
-        wait = 0.13 - (time.time() - _sec_last[0])
-        if wait > 0:
-            time.sleep(wait)
-        _sec_last[0] = time.time()
-    raw = net.fetch(url, headers={'User-Agent': SEC_UA, 'Accept': 'application/json, text/xml, */*'},
-                    tries=tries, timeout=60, backoff=3)
-    return json.loads(raw.decode('utf-8', 'replace')) if as_json else raw
+    last = None
+    for k in range(len(SEC_UAS)):
+        ua = SEC_UAS[(_ua_i[0] + k) % len(SEC_UAS)]
+        with _sec_lock:
+            wait = 0.13 - (time.time() - _sec_last[0])
+            if wait > 0:
+                time.sleep(wait)
+            _sec_last[0] = time.time()
+        try:
+            raw = net.fetch(url, headers={'User-Agent': ua, 'Accept': 'application/json, text/xml, */*',
+                                          'Accept-Encoding': 'gzip, deflate'},
+                            tries=tries, timeout=60, backoff=3)
+            out = json.loads(raw.decode('utf-8', 'replace')) if as_json else raw
+            _ua_i[0] = (_ua_i[0] + k) % len(SEC_UAS)      # 통한 UA를 계속 쓴다
+            SEC_STATS['ok'] += 1
+            return out
+        except net.HttpError as e:
+            last = e
+            SEC_STATS['last_err'] = f'{e} {e.body[:120]!r}'
+            if e.code not in (403, 401):
+                break
+        except Exception as e:      # JSON 대신 차단 페이지(HTML)가 온 경우 등
+            last = e
+            SEC_STATS['last_err'] = f'{type(e).__name__}: {str(e)[:120]}'
+            break
+    SEC_STATS['fail'] += 1
+    raise last
 
 
 def ticker_map(path):
-    """{TICKER: cik} — 7일 캐시."""
+    """→ ({TICKER: cik}, 오류메시지|None). 7일 캐시, 엔드포인트 3곳 순차 시도."""
     if os.path.exists(path) and time.time() - os.path.getmtime(path) < 7 * 86400:
         try:
-            return json.load(open(path, encoding='utf-8'))
+            m = json.load(open(path, encoding='utf-8'))
+            if len(m) > 1000:
+                return m, None
         except Exception:
             pass
+    errs = []
+    m = {}
     try:
         j = sec_get('https://www.sec.gov/files/company_tickers.json')
         m = {v['ticker'].upper(): int(v['cik_str']) for v in j.values()}
-        json.dump(m, open(path, 'w', encoding='utf-8'))
-        return m
     except Exception as e:
-        print(f'  [SEC] 티커맵 실패: {e}')
-        return json.load(open(path, encoding='utf-8')) if os.path.exists(path) else {}
+        errs.append(f'company_tickers: {str(e)[:150]}')
+    if not m:
+        try:
+            j = sec_get('https://www.sec.gov/files/company_tickers_exchange.json')
+            f = j.get('fields') or []
+            ic, it = f.index('cik'), f.index('ticker')
+            m = {row[it].upper(): int(row[ic]) for row in j.get('data') or [] if row[it]}
+        except Exception as e:
+            errs.append(f'tickers_exchange: {str(e)[:150]}')
+    if not m:
+        try:
+            txt = sec_get('https://www.sec.gov/include/ticker.txt', as_json=False).decode('utf-8', 'replace')
+            for line in txt.splitlines():
+                parts = line.strip().split()
+                if len(parts) == 2 and parts[1].isdigit():
+                    m[parts[0].upper()] = int(parts[1])
+        except Exception as e:
+            errs.append(f'ticker.txt: {str(e)[:150]}')
+    if m:
+        json.dump(m, open(path, 'w', encoding='utf-8'))
+        return m, None
+    err = ' | '.join(errs)
+    print(f'  [SEC] 티커맵 실패: {err}')
+    if os.path.exists(path):
+        try:
+            return json.load(open(path, encoding='utf-8')), err
+        except Exception:
+            pass
+    return {}, err
 
 
 # ─────────────────────────────────────────────── 개념 정의
@@ -624,6 +677,10 @@ def build_company(t, ysym, cik, prev=None, want_seg=True):
             F = Facts.from_companyfacts(cf)
         except Exception as e:
             sub_err = str(e)[:80]
+    if cik and sub_err:
+        notes.append(f'SEC 실패: {sub_err}')
+    elif cik and F is None:
+        notes.append('SEC XBRL에 손익 데이터 없음')
     tables = build_tables(F) if F else None
     if tables and not tables['quarter']['cols']:
         tables = None if not tables['annual']['cols'] else tables
@@ -640,8 +697,6 @@ def build_company(t, ysym, cik, prev=None, want_seg=True):
             notes.append(f'Yahoo 재무 실패: {str(e)[:80]}')
     if tables:
         out.update(tables)
-    elif sub_err:
-        notes.append(f'SEC 실패: {sub_err}')
     # 3) 사업부문
     if cik and want_seg and F:
         try:

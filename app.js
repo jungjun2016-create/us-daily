@@ -49,11 +49,14 @@ async function load(date) {
   }
   renderAll();
 }
-async function loadArchiveIndex() {
+async function loadArchiveIndex(latestSession) {
+  const first = `<option value="">최신 리포트${latestSession ? ` (${esc(latestSession)} 세션)` : ''}</option>`;
   try {
     const j = await getJSON('data/archive/index.json');
-    $('#arch').innerHTML = `<option value="">최신 리포트</option>` + (j.dates || []).map(d => `<option value="${esc(d)}">${esc(d)} 세션</option>`).join('');
-  } catch (e) { $('#arch').innerHTML = '<option value="">최신 리포트</option>'; }
+    // 최신과 같은 세션은 목록에서 뺀다 (같은 내용이 두 번 보이지 않도록)
+    $('#arch').innerHTML = first + (j.dates || []).filter(d => d !== latestSession).map(d => `<option value="${esc(d)}">${esc(d)} 세션</option>`).join('');
+  } catch (e) { $('#arch').innerHTML = first; }
+  $('#arch').value = '';
 }
 
 // ───────────────────────── 상단
@@ -519,7 +522,8 @@ window.addEventListener('hashchange', () => {
   if (m && S.D) openDetail(decodeURIComponent(m[1]));
 });
 (async () => {
-  await Promise.all([load(null), loadArchiveIndex()]);
+  await load(null);
+  await loadArchiveIndex(S.D && S.D.meta ? S.D.meta.session : null);
   const m = /^#t=([A-Za-z0-9.\-]+)/.exec(location.hash);
   if (m && S.D) openDetail(decodeURIComponent(m[1]));
 })();

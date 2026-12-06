@@ -174,7 +174,9 @@ def main():
                   default={'ape': [], 'posts': [], 'st': []})
 
     # 기업 상세
-    tmap = step('SEC 티커맵', lambda: fin.ticker_map(os.path.join(DATA, 'sec_tickers.json')), status, default={}) or {}
+    tm = step('SEC 티커맵', lambda: fin.ticker_map(os.path.join(DATA, 'sec_tickers.json')), status, default=({}, 'step 실패'))
+    tmap, sec_err = tm if isinstance(tm, tuple) else (tm or {}, None)
+    status['sec'] = f'티커맵 {len(tmap):,}개' + (f' (오류: {sec_err})' if sec_err else '')
     detail_targets = list(dict.fromkeys(listed + [t for th in themes for t in th['top'][:4]]))
     detail_targets.sort(key=lambda t: -((by_t.get(t) or {}).get('mc') or 0))
 
@@ -190,6 +192,10 @@ def main():
         age = (datetime.now(timezone.utc) - upd).days
         if age >= DETAIL_MAX_AGE:
             return True
+        cik = tmap.get(t.upper()) or tmap.get(t.replace('.', '-').upper())
+        if cik and 'SEC' not in (d.get('src') or '') and \
+                datetime.now(timezone.utc) - upd > timedelta(hours=20):
+            return True       # SEC 대상인데 지난번에 SEC를 못 받은 종목은 다음 날 다시 시도
         earn = (by_t.get(t) or {}).get('earn')
         if earn:
             e = datetime.fromtimestamp(earn, tz=timezone.utc)
@@ -238,6 +244,14 @@ def main():
                         futs[ex.submit(one, t)] = t
                 break
     status['details'] = f'갱신 {done}/{len(todo)} (대상 {len(detail_targets)})'
+    src_cnt = {}
+    for f in os.listdir(CO):
+        if f.endswith('.json'):
+            sname = ((jload(os.path.join(CO, f), {}) or {}).get('src') or '없음').split(' (')[0]
+            src_cnt[sname] = src_cnt.get(sname, 0) + 1
+    status['details_src'] = ', '.join(f'{k} {v}' for k, v in sorted(src_cnt.items(), key=lambda x: -x[1]))
+    status['sec_req'] = f"성공 {fin.SEC_STATS['ok']} / 실패 {fin.SEC_STATS['fail']}" + (
+        f" · 마지막 오류 {fin.SEC_STATS['last_err']}" if fin.SEC_STATS['last_err'] else '')
 
     # LLM
     brief, llm_note = None, None
