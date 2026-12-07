@@ -194,6 +194,9 @@ def main():
         age = (datetime.now(timezone.utc) - upd).days
         if age >= DETAIL_MAX_AGE:
             return True
+        if len((d.get('annual') or {}).get('cols') or []) < 2 and \
+                datetime.now(timezone.utc) - upd > timedelta(hours=20):
+            return True       # 예전 방식으로 받은 1개년짜리 Yahoo 재무는 다시 받는다
         cik = tmap.get(t.upper()) or tmap.get(t.replace('.', '-').upper())
         cik = cik or d.get('cik')
         if cik and fin.SEC_OK['data'] and 'SEC' not in (d.get('src') or '') and \

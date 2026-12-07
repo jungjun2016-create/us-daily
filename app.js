@@ -298,11 +298,12 @@ function renderFoot() {
   <div><b>정의</b> · 52주 신고가 = 당일 고가가 직전 251거래일 고가를 초과 / 60일 신고가 = 직전 59거래일 고가 초과 (신저가는 저가 기준). 일봉 이력이 부족한 종목은 TradingView 52주·3개월 고저로 근사하며 「근사」로 표시합니다.
   60일 탭은 기본으로 52주 신고·신저가 종목을 빼고 보여줍니다.</div>
   <div><b>밸류에이션</b> · PER = TTM(TradingView→Yahoo), FW PER = 차기 회계연도 컨센서스 EPS 기준(Yahoo), 배당수익률 = 연환산 배당/주가. 시가총액(억원) = 시총(USD) × 당일 원/달러.</div>
-  <div><b>재무제표</b> · SEC EDGAR XBRL(10-K/10-Q) 원문 수치, 4분기는 연간−1~3분기 차감(†). 사업부문은 10-K XBRL의 부문 공시. 외국 기업(20-F) 등은 Yahoo Finance로 보충.</div>
+  <div><b>재무제표</b> · SEC EDGAR XBRL(10-K/10-Q) 원문 수치를 PC 수집기로 받아 우선 사용(2020년~, 4분기는 연간−1~3분기 차감 †, 사업부문은 10-K 부문 공시). 아직 수집 전이거나 외국 기업(20-F 등)은 Yahoo Finance(최근 4년·5분기).</div>
   <div><b>출처</b> · TradingView 스캐너, Yahoo Finance, SEC EDGAR, Bloomberg·CNBC·MarketWatch·Investing.com·Seeking Alpha RSS, Google News, ApeWisdom(Reddit), StockTwits${m.llm ? ', Claude(Anthropic API, 웹검색)' : ''}.
   <span class="src-tag ai">Claude 요약</span> 표시는 AI가 출처를 근거로 정리한 문장이며, 나머지 수치는 원천 데이터 그대로입니다.</div>
   <details class="st" style="margin-top:8px"><summary>데이터 상태 (빌드 ${m.elapsed}s${m.run && m.repo ? ` · <a href="https://github.com/${esc(m.repo)}/actions/runs/${esc(m.run)}" target="_blank" rel="noopener">실행 로그</a>` : ''})</summary>
   <div>${Object.entries(st).map(([k, v]) => `${esc(k)}: ${esc(Array.isArray(v) ? v.join(' / ') : v)}`).join('<br>')}</div></details>
+  <div id="secRun" style="margin-top:6px"></div>
   <div style="margin-top:8px">매일 06:35 KST(예비 07:05) 자동 갱신. 투자 판단의 참고 자료이며 정확성을 보장하지 않습니다.</div>`;
 }
 function renderThemeFilter() {
@@ -312,7 +313,7 @@ function renderThemeFilter() {
 }
 function renderAll() {
   renderMeta(); renderIdx(); renderKPIs(); renderThemeFilter(); renderTabs(); renderTable(); renderMovers();
-  renderThemes(); renderEtf(); renderSocial(); renderNews(); renderFoot();
+  renderThemes(); renderEtf(); renderSocial(); renderNews(); renderFoot(); loadSecIndex();
   $('#listNote').textContent = '행을 누르면 비즈니스 모델·손익·사업부문·재무상태가 열립니다';
 }
 
@@ -476,6 +477,27 @@ function renderCo() {
   $$('#drIn .qs').forEach(el => el.scrollLeft = el.scrollWidth);
   bindTips($('#drIn'));
 }
+// PC에서 SEC 원문을 받아 레포 data/sec/ 에 올린 재무 (raw.githubusercontent.com 은 CORS 허용)
+function repoName() { return (S.D && S.D.meta && S.D.meta.repo) || 'jungjun2016-create/us-daily'; }
+async function getSec(t) {
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/${repoName()}/main/data/sec/${encodeURIComponent(t)}.json?v=${Math.floor(Date.now() / 300000)}`);
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j && j.annual && j.annual.cols && j.annual.cols.length ? j : null;
+  } catch (e) { return null; }
+}
+async function loadSecIndex() {
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/${repoName()}/main/data/sec/_index.json?v=${Math.floor(Date.now() / 300000)}`);
+    S.secIdx = r.ok ? await r.json() : null;
+  } catch (e) { S.secIdx = null; }
+  const el = $('#secRun'); if (!el) return;
+  const run = S.secIdx && (S.secIdx.runs || [])[0];
+  const n = S.secIdx ? Object.values(S.secIdx.items || {}).filter(x => x.ok && !x.none).length : 0;
+  el.innerHTML = run ? `<b>SEC 재무(PC 수집)</b> · 마지막 수집 ${kst(run.at)} KST · 보유 ${nf(n)}종목 · 이번 실행 새로 ${run.updated} / 변동없음 ${run.unchanged} / 실패 ${run.errors}`
+    : '<b>SEC 재무(PC 수집)</b> · 아직 수집 기록이 없습니다 — 이 동안 재무는 Yahoo(최근 4년·5분기) 기준입니다';
+}
 async function openDetail(t) {
   if (!t) return;
   $('#ov').classList.add('on'); const dr = $('#dr'); dr.classList.add('on'); dr.setAttribute('aria-hidden', 'false');
@@ -484,10 +506,16 @@ async function openDetail(t) {
   $('#drIn').innerHTML = `<div class="hd"><h2><span class="tk">${esc(t)}</span> ${esc(r ? r.n : '')}</h2><button class="x" id="drX">×</button></div><div class="loading">재무 데이터를 불러오는 중…</div>`;
   $('#drX').onclick = closeDetail;
   if (location.hash !== '#t=' + t) history.replaceState(null, '', '#t=' + encodeURIComponent(t));
-  try {
-    S.co = await getJSON(`data/co/${encodeURIComponent(t)}.json`);
-  } catch (e) {
-    S.co = { t, name: r ? r.n : t, th: r ? r.th : null, profile: {}, notes: ['상세 데이터가 아직 수집되지 않았습니다 — 다음 갱신 때 수집됩니다'] };
+  const [co, sec] = await Promise.all([getJSON(`data/co/${encodeURIComponent(t)}.json`).catch(() => null), getSec(t)]);
+  S.co = co || { t, name: r ? r.n : t, th: r ? r.th : null, profile: {}, notes: ['상세 데이터가 아직 수집되지 않았습니다 — 다음 갱신 때 수집됩니다'] };
+  if (sec) {
+    // SEC 원문(2020년~·사업부문)이 있으면 재무는 그것을 쓰고, 회사 소개·시세는 기존 값을 쓴다
+    S.co = Object.assign({}, S.co, {
+      annual: sec.annual, quarter: sec.quarter, bs_annual: sec.bs_annual, bs_quarter: sec.bs_quarter,
+      cur: sec.cur || S.co.cur, seg: (sec.seg && !sec.seg.none) ? sec.seg : S.co.seg, cik: sec.cik || S.co.cik,
+      src: `${sec.src} (${kst(sec.fetched)} KST)`,
+      notes: (S.co.notes || []).filter(n => !/SEC/.test(n)),
+    });
   }
   S.coTab = S.coTab || 'ann';
   renderCo();
