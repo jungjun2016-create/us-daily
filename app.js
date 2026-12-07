@@ -193,6 +193,24 @@ function stockChip(t, note) {
   const r = rowOf(t);
   return `<li><span class="chip" data-t="${esc(t)}">${esc(t)} ${r ? pct(r.ch) : ''}</span> ${note ? esc(note) : (r ? `<span class="dim">${esc(r.n)}</span>` : '')}</li>`;
 }
+function autoCards(list) {
+  const N = S.D.news || [];
+  return list.map(t => {
+      const st = STANCE[t.stance] || 'mix', e = t.etf || {};
+      const tops = (t.top || []).slice(0, 5).map(tk => {
+        const hit = N.find(x => (x.tick || []).includes(tk));
+        return stockChip(tk, hit ? hit.t : '');
+      }).join('');
+      const lines = [];
+      if (t.etf_s && isNum(e.w1)) lines.push(`테마 ETF ${esc(t.etf_s)} 1주 ${pct(e.w1)}, 1개월 ${pct(e.m1)}`);
+      if (isNum(t.avg)) lines.push(`유니버스 ${t.n}종목 시총가중 1D ${pct(t.avg)} (상승 ${t.adv} / 하락 ${t.dec})`);
+      if (t.nh52 + t.nl52 + t.nh60 + t.nl60) lines.push(`52주 신고가 ${t.nh52} · 신저가 ${t.nl52} / 60일 신고가 ${t.nh60} · 신저가 ${t.nl60}`);
+      return `<article class="tc ${st}"><div class="top"><span class="nm2">${esc(t.name)}</span><span class="stance ${st}">${esc(t.stance)}</span></div>
+        <ul>${lines.map(l => `<li>${l}</li>`).join('')}</ul>
+        ${tops ? `<div><div class="dim" style="font-size:11.5px;margin-bottom:3px">변동 큰 종목 · 관련 헤드라인</div><ul style="list-style:none;padding:0;display:flex;flex-direction:column;gap:4px">${tops}</ul></div>` : ''}
+        ${newsLines(t.news, 4)}</article>`;
+  }).join('');
+}
 function renderThemes() {
   const D = S.D, B = D.brief, TQ = Object.fromEntries((D.themes || []).map(t => [t.key, t]));
   const tag = $('#briefTag');
@@ -209,33 +227,22 @@ function renderThemes() {
       const q = TQ[t.key], st = STANCE[t.stance] || 'mix';
       return `<article class="tc ${st}"><div class="top"><span class="nm2">${esc(t.name || themeName(t.key))}</span><span class="stance ${st}">${esc(t.stance || '혼조')}</span></div>
         <div class="ttl">${esc(t.title || '')}</div>${etfStats(q)}
-        <ul>${(t.reasons || []).map(r => `<li>${esc(r.text)}${refs(r.src)}</li>`).join('')}</ul>
+        ${t.summary ? `<div class="sum">${esc(t.summary)}${refs(t.summary_src)}</div>` : ''}
+        ${(t.reasons || []).length ? `<ul>${t.reasons.map(r => `<li>${esc(r.text)}${refs(r.src)}</li>`).join('')}</ul>` : ''}
         ${(t.stocks || []).length ? `<div><div class="dim" style="font-size:11.5px;margin-bottom:3px">특징 종목</div><ul style="list-style:none;padding:0;display:flex;flex-direction:column;gap:4px">${t.stocks.map(s => stockChip(s.t, s.note)).join('')}</ul></div>` : ''}
         ${t.social ? `<div class="so">💬 ${esc(t.social)}</div>` : ''}
         ${q ? newsLines(q.news, 3) : ''}</article>`;
     }).join('');
+    const covered = new Set((B.themes || []).map(t => t.key));
+    const rest = (D.themes || []).filter(t => t.key !== 'other' && !covered.has(t.key)).slice(0, Math.max(0, 12 - covered.size));
+    if (rest.length) cards += autoCards(rest);
     if (src.length) {
       html += `<details class="st" style="margin-top:10px"><summary>출처 ${src.length}건</summary><div style="font-family:var(--sans)">${src.map((s, i) => `<div>[${i + 1}] <a href="${safeUrl(s.url)}" target="_blank" rel="noopener">${esc(s.title)}</a> <span class="dim">${esc(s.outlet || '')}</span></div>`).join('')}</div></details>`;
     }
   } else {
     tag.innerHTML = `<span class="src-tag auto">자동 집계 · ETF 수익률·신고가 분포·헤드라인 매칭</span>`;
     html = `<div class="note">Claude 요약이 꺼져 있어 수치와 헤드라인 매칭으로 정리했습니다. 주목도(ETF 수익률·신고/신저가 순증·시총가중 등락) 순입니다.</div>`;
-    const N = D.news || [];
-    cards = (D.themes || []).filter(t => t.key !== 'other').slice(0, 12).map(t => {
-      const st = STANCE[t.stance] || 'mix', e = t.etf || {};
-      const tops = (t.top || []).slice(0, 5).map(tk => {
-        const hit = N.find(x => (x.tick || []).includes(tk));
-        return stockChip(tk, hit ? hit.t : '');
-      }).join('');
-      const lines = [];
-      if (t.etf_s && isNum(e.w1)) lines.push(`테마 ETF ${esc(t.etf_s)} 1주 ${pct(e.w1)}, 1개월 ${pct(e.m1)}`);
-      if (isNum(t.avg)) lines.push(`유니버스 ${t.n}종목 시총가중 1D ${pct(t.avg)} (상승 ${t.adv} / 하락 ${t.dec})`);
-      if (t.nh52 + t.nl52 + t.nh60 + t.nl60) lines.push(`52주 신고가 ${t.nh52} · 신저가 ${t.nl52} / 60일 신고가 ${t.nh60} · 신저가 ${t.nl60}`);
-      return `<article class="tc ${st}"><div class="top"><span class="nm2">${esc(t.name)}</span><span class="stance ${st}">${esc(t.stance)}</span></div>
-        <ul>${lines.map(l => `<li>${l}</li>`).join('')}</ul>
-        ${tops ? `<div><div class="dim" style="font-size:11.5px;margin-bottom:3px">변동 큰 종목 · 관련 헤드라인</div><ul style="list-style:none;padding:0;display:flex;flex-direction:column;gap:4px">${tops}</ul></div>` : ''}
-        ${newsLines(t.news, 4)}</article>`;
-    }).join('');
+    cards = autoCards((D.themes || []).filter(t => t.key !== 'other').slice(0, 12));
   }
   $('#brief').innerHTML = html;
   $('#themes').innerHTML = cards || '<div class="empty">섹터 데이터가 없습니다</div>';
@@ -457,7 +464,7 @@ function renderCo() {
   if (S.coTab === 'qtr') body = coCharts('q') + `<div class="scroll qs" style="margin-top:12px">${isTable(c.quarter, 'q')}</div><div class="note" style="margin-top:6px">YoY는 전년 동기 대비. † = 4분기(연간−1~3분기) 등 차감 산출값.</div>`;
   if (S.coTab === 'seg') body = segView(c.seg);
   if (S.coTab === 'bs') body = `<div class="bar"><label><input type="radio" name="bsm" value="a" ${S.bsMode === 'a' ? 'checked' : ''}> 연말</label><label><input type="radio" name="bsm" value="q" ${S.bsMode === 'q' ? 'checked' : ''}> 분기말</label></div><div class="scroll qs">${bsTable(S.bsMode === 'a' ? c.bs_annual : c.bs_quarter)}</div>`;
-  const bmKr = p.bm_kr ? `<div class="bm">${esc(p.bm_kr)} <span class="src-tag ai">Claude 요약 (원문 기반)</span>${(p.pts || []).length ? `<ul>${p.pts.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>` : '';
+  const bmKr = p.bm_kr ? `<div class="bm">${esc(p.bm_kr).replace(/\n+/g, '<br>')} <span class="src-tag ai">Claude 번역 (Yahoo 원문)</span>${(p.pts || []).length ? `<ul>${p.pts.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>` : '';
   const bmEn = p.bm_en ? `<details ${p.bm_kr ? '' : 'open'}><summary class="dim" style="cursor:pointer;font-size:12px">회사 소개 원문 (Yahoo Finance)</summary><div class="bm" style="font-size:12.5px;color:var(--muted);margin-top:6px">${esc(p.bm_en)}</div></details>` : '';
   $('#drIn').innerHTML = `
     <div class="hd"><div><div class="eyebrow">${esc(themeName(c.th || r.th))}${c.ind || r.ind ? ' · ' + esc(c.ind || r.ind) : ''}</div>

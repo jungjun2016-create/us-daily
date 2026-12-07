@@ -37,7 +37,7 @@ MIN_MCAP = float(os.environ.get('MIN_MCAP_USD') or 1e9)
 MOVER_MCAP = float(os.environ.get('MOVER_MIN_MCAP_USD') or 2e9)
 DETAIL_BUDGET = int(os.environ.get('DETAIL_BUDGET_SEC') or 900)
 DETAIL_MAX_AGE = int(os.environ.get('DETAIL_MAX_AGE_DAYS') or 45)
-LLM_MAX_BM = int(os.environ.get('LLM_MAX_BM') or 60)
+LLM_MAX_BM = int(os.environ.get('LLM_MAX_BM') or 120)
 FORCE_DETAILS = '--force-details' in sys.argv or os.environ.get('FORCE_DETAILS') == 'true'
 
 
@@ -266,32 +266,38 @@ def main():
             cands = []
             for t in detail_targets:
                 d = jload(os.path.join(CO, t + '.json'), {}) or {}
-                en = (d.get('profile') or {}).get('bm_en')
+                pr = d.get('profile') or {}
+                en = pr.get('bm_en')
                 if not en:
                     continue
                 h = hashlib.md5(en.encode()).hexdigest()[:10]
-                if (d.get('profile') or {}).get('bm_h') == h and d['profile'].get('bm_kr'):
+                if pr.get('bm_h') == h and pr.get('bm_kr') and pr.get('bm_v') == llm.BM_VERSION:
                     continue
                 cands.append((t, d, en, h))
             cands = cands[:LLM_MAX_BM]
-            n = 0
-            for i in range(0, len(cands), 12):
-                part = cands[i:i + 12]
+            parts = [cands[i:i + 5] for i in range(0, len(cands), 5)]
+
+            def work(part):
                 try:
-                    res, _ = llm.bm_korean([{'t': t, 'n': d.get('name') or t, 'ind': d.get('ind'), 'en': en}
-                                            for t, d, en, h in part])
+                    res, _ = llm.bm_translate([{'t': t, 'n': d.get('name') or t, 'en': en} for t, d, en, h in part])
+                    return part, res
                 except Exception as e:
                     print(f'  BM 번역 실패: {e}')
-                    continue
-                for t, d, en, h in part:
-                    x = res.get(t) or {}
-                    if x.get('bm'):
-                        d['profile']['bm_kr'] = x['bm']; d['profile']['pts'] = x.get('pts') or []
-                        d['profile']['bm_h'] = h
-                        jdump(d, os.path.join(CO, t + '.json'))
-                        n += 1
+                    return part, {}
+            n = 0
+            with ThreadPoolExecutor(max_workers=3) as ex:
+                for part, res in ex.map(work, parts):
+                    for t, d, en, h in part:
+                        x = res.get(t)
+                        if isinstance(x, dict):
+                            x = x.get('bm') or x.get('ko')
+                        if isinstance(x, str) and len(x) > 20:
+                            d['profile']['bm_kr'] = x.strip(); d['profile']['pts'] = []
+                            d['profile']['bm_h'] = h; d['profile']['bm_v'] = llm.BM_VERSION
+                            jdump(d, os.path.join(CO, t + '.json'))
+                            n += 1
             return n
-        nbm = step('BM 한글 요약 (Claude)', do_bm, status, default=0)
+        nbm = step('BM 한글 번역 (Claude)', do_bm, status, default=0)
         status['llm_bm'] = f'{nbm}건'
 
         def ctx():

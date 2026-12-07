@@ -83,14 +83,16 @@ SCHEMA = """출력은 반드시 <json> 태그 안의 JSON 하나:
  "themes": [
    {"key": "semis", "name": "반도체", "stance": "강세|약세|혼조",
     "title": "테마 한 줄 요약",
-    "reasons": [{"text": "이유 한 문장", "src": [0, 2]}],
+    "summary": "왜 강세/약세인지 2~3문장. 촉매(뉴스·실적·정책·수급)와 대표 종목 움직임을 구체적으로.",
+    "summary_src": [0, 2],
+    "reasons": [{"text": "보조 근거 한 문장", "src": [0, 2]}],
     "stocks": [{"t": "NVDA", "note": "무슨 일이 있었는지 한 줄"}],
     "social": "Reddit/X 반응 한 줄(확인된 경우만, 없으면 빈 문자열)"}
  ],
  "watch": ["다음 1~3 거래일 체크포인트(실적·지표·이벤트)"],
  "sources": [{"title": "기사 제목", "url": "https://...", "outlet": "Bloomberg"}]
 }</json>
-- themes 는 주목도(ETF 수익률 절대값, 신고가·신저가 수, 뉴스·소셜 언급량) 순으로 6~10개. 강세와 약세를 모두 포함.
+- themes 는 제공된 테마 표의 '위에서부터 12개'(기타 제외) 모두에 대해 작성한다(표는 주목도 순으로 정렬돼 있다). summary 는 반드시 2~3문장, reasons 는 0~2개.
 - key 는 제공된 테마 키를 쓰되, 데이터상 뚜렷한 별도 테마(예: 양자컴퓨팅, 원전 SMR, AI 인프라)는 새 영문 key 와 name 으로 최대 3개 추가 가능.
 - reasons[].src 는 sources 배열의 인덱스. sources 에는 실제로 근거로 쓴 기사만 넣는다(제공 헤드라인 URL 또는 검색 결과 URL)."""
 
@@ -100,7 +102,7 @@ def sector_brief(context_text):
     user = (context_text + '\n\n' + SCHEMA +
             f'\n\nweb_search 는 최대 {MAX_SEARCH}회. 우선순위: ① 상위 테마의 촉매(정책·실적·수급) ② 급등락 대형주의 원인 '
             '③ X·Reddit 반응. 검색 후 마지막에 JSON만 출력.')
-    text, srcs, usage = call(MODEL_BRIEF, SYS_BRIEF, user, tools=tools, max_tokens=9000)
+    text, srcs, usage = call(MODEL_BRIEF, SYS_BRIEF, user, tools=tools, max_tokens=14000)
     try:
         data = _json_from(text)
     except Exception:
@@ -117,16 +119,19 @@ def sector_brief(context_text):
     return data
 
 
-SYS_BM = """너는 증권사 리서치 어시스턴트다. 영문 회사 소개를 한국 펀드매니저용 비즈니스 모델 요약으로 옮긴다.
-주어진 영문 소개에 있는 내용만 쓴다(추가 사실 금지). 숫자·고유명사는 원문 그대로."""
+SYS_BM = """너는 증권사 리서치 번역가다. 영문 회사 소개를 한국 펀드매니저가 읽기 좋은 한국어로 '전문 번역'한다.
+- 요약하거나 빼먹지 말고 원문의 모든 문장·정보(사업부문, 제품, 고객, 지역, 설립연도, 본사 등)를 빠짐없이 옮긴다.
+- 원문에 없는 내용은 추가하지 않는다. 회사명·제품명·브랜드는 원문 표기를 유지하고 필요하면 괄호로 한글을 덧붙인다.
+- 자연스러운 경어체 없는 평서문(~한다, ~이다)으로 쓴다."""
+BM_VERSION = 2
 
 
-def bm_korean(items):
-    """items: [{t, n, ind, en}] → {t: {'bm': str, 'pts': [str]}}"""
-    lines = []
+def bm_translate(items):
+    """items: [{t, n, ind, en}] → {t: '번역문'}"""
+    blocks = []
     for it in items:
-        lines.append(f"### {it['t']} | {it['n']} | {it.get('ind') or ''}\n{(it.get('en') or '')[:2200]}")
-    user = ('아래 각 회사에 대해 (1) bm: 무엇을 팔아 어떻게 돈을 버는지 2~3문장 (2) pts: 핵심 사업/제품·고객·지역 등 3개 이내 '
-            '짧은 항목을 만들어라.\n출력은 <json>{"TICKER": {"bm": "...", "pts": ["..."]}}</json> 하나.\n\n' + '\n\n'.join(lines))
-    text, _, usage = call(MODEL_FAST, SYS_BM, user, max_tokens=6000)
+        blocks.append(f"### {it['t']} | {it['n']}\n{(it.get('en') or '')[:4000]}")
+    user = ('아래 각 회사 소개를 한국어로 전문 번역해라. 출력은 <json>{"TICKER": "번역문", ...}</json> 하나만.\n\n'
+            + '\n\n'.join(blocks))
+    text, _, usage = call(MODEL_FAST, SYS_BM, user, max_tokens=12000)
     return _json_from(text), usage
