@@ -324,17 +324,26 @@ def main():
             L1.append(', '.join(f"{x['t']} {x['m']}/{x['m0']}" for x in (social or {}).get('ape', [])[:20]))
             if (social or {}).get('posts'):
                 L1.append('\n## Reddit 인기글')
-                L1 += [f"r/{p['sub']}: {p['t'][:140]}" for p in social['posts'][:20]]
+                L1 += [f"r/{p['sub']}: {p['t'][:140]}" for p in social['posts'][:12]]
             if (social or {}).get('st'):
                 L1.append('\n## StockTwits 트렌딩: ' + ', '.join(x['t'] for x in social['st'][:20]))
             L1.append('\n## 최근 헤드라인 (출처 | 제목 | URL)')
-            for x in heads[:140]:
+            for x in heads[:90]:
                 L1.append(f"{x['s']} | {x['t'][:160]} | {x['u']}")
             return '\n'.join(L1)
 
-        context = ctx()
-        brief = step('섹터 브리핑 (Claude 웹검색)', lambda: llm.sector_brief(context), status, default=None)
-        if brief:
+        prev_full = jload(os.path.join(DATA, 'latest.json'), {}) or {}
+        pb = prev_full.get('brief')
+        reuse = (pb and (prev_full.get('meta') or {}).get('session') == session and len(pb.get('themes') or []) >= 8
+                 and os.environ.get('FORCE') != 'true')
+        if reuse:
+            brief = pb
+            llm_note = ((prev_full.get('meta') or {}).get('llm_note') or '') + ' · 같은 세션이라 재사용'
+            status['llm_brief_reuse'] = '같은 세션 — 이전 브리핑 재사용(비용 0)'
+        else:
+            context = ctx()
+            brief = step('섹터 브리핑 (Claude 웹검색)', lambda: llm.sector_brief(context), status, default=None)
+        if brief and not reuse:
             u = brief.get('_usage') or {}
             llm_note = f"{brief.get('_model')} · 입력 {u.get('in', 0):,} / 출력 {u.get('out', 0):,} 토큰 · 검색 {u.get('search', 0)}회"
             status['llm_brief'] = llm_note
@@ -383,21 +392,16 @@ def main():
         'brief': brief,
         'theme_names': THEME_NAME,
     }
-    # 산출물
-    if os.path.exists(OUT):
-        shutil.rmtree(OUT)
-    os.makedirs(OUT)
-    for f in SITE_FILES:
-        shutil.copy(os.path.join(ROOT, f), os.path.join(OUT, f))
-    jdump(latest, os.path.join(OUT, 'data', 'latest.json'))
+    # 산출물 (data/latest.json 도 커밋해 두어, 빌드를 건너뛴 실행도 같은 데이터로 다시 배포할 수 있게 한다)
+    jdump(latest, os.path.join(DATA, 'latest.json'))
     arch = {k: latest[k] for k in ('meta', 'indices', 'counts', 'breadth', 'themes', 'brief', 'theme_names', 'etfs_extra')}
     arch['lists'] = {k: [{kk: vv for kk, vv in x.items() if kk not in ('sp', 'nx')} for x in v] for k, v in latest['lists'].items()}
     arch['movers'] = {k: [{kk: vv for kk, vv in x.items() if kk != 'sp'} for x in v] for k, v in latest['movers'].items()}
     jdump(arch, os.path.join(ARCH, session + '.json'))
     dates = sorted((f[:-5] for f in os.listdir(ARCH) if f[:4].isdigit() and f.endswith('.json')), reverse=True)
     jdump({'dates': dates}, os.path.join(ARCH, 'index.json'))
-    shutil.copytree(ARCH, os.path.join(OUT, 'data', 'archive'))
-    shutil.copytree(CO, os.path.join(OUT, 'data', 'co'))
+    import assemble
+    assemble.main()
     jdump({'built': meta['built'], 'session': session, 'degraded': degraded, 'intraday': intraday},
           os.path.join(DATA, 'state.json'), pretty=True)
     with open(os.path.join(OUT, '.nojekyll'), 'w') as f:

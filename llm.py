@@ -13,7 +13,7 @@ API = 'https://api.anthropic.com/v1/messages'
 KEY = os.environ.get('ANTHROPIC_API_KEY', '').strip()
 MODEL_BRIEF = os.environ.get('LLM_MODEL_BRIEF') or 'claude-sonnet-5-5'
 MODEL_FAST = os.environ.get('LLM_MODEL_FAST') or 'claude-haiku-5-5'
-MAX_SEARCH = int(os.environ.get('LLM_MAX_SEARCH') or 8)
+MAX_SEARCH = int(os.environ.get('LLM_MAX_SEARCH') or 6)
 
 
 def enabled():
@@ -94,7 +94,8 @@ SCHEMA = """출력은 반드시 <json> 태그 안의 JSON 하나:
 }</json>
 - themes 는 제공된 테마 표의 '위에서부터 12개'(기타 제외) 모두에 대해 작성한다(표는 주목도 순으로 정렬돼 있다). summary 는 반드시 2~3문장, reasons 는 0~2개.
 - key 는 제공된 테마 키를 쓰되, 데이터상 뚜렷한 별도 테마(예: 양자컴퓨팅, 원전 SMR, AI 인프라)는 새 영문 key 와 name 으로 최대 3개 추가 가능.
-- reasons[].src 는 sources 배열의 인덱스. sources 에는 실제로 근거로 쓴 기사만 넣는다(제공 헤드라인 URL 또는 검색 결과 URL)."""
+- reasons[].src·summary_src 는 sources 배열의 인덱스. sources 에는 실제로 근거로 쓴 기사만 최대 20개(제공 헤드라인 URL 또는 검색 결과 URL).
+- 분량 절약: title 1줄, summary 2~3문장, reasons 0~2개, stocks 최대 3개, social 1줄. 군더더기 없이."""
 
 
 def sector_brief(context_text):
@@ -102,13 +103,13 @@ def sector_brief(context_text):
     user = (context_text + '\n\n' + SCHEMA +
             f'\n\nweb_search 는 최대 {MAX_SEARCH}회. 우선순위: ① 상위 테마의 촉매(정책·실적·수급) ② 급등락 대형주의 원인 '
             '③ X·Reddit 반응. 검색 후 마지막에 JSON만 출력.')
-    text, srcs, usage = call(MODEL_BRIEF, SYS_BRIEF, user, tools=tools, max_tokens=14000)
+    text, srcs, usage = call(MODEL_BRIEF, SYS_BRIEF, user, tools=tools, max_tokens=24000)
     try:
         data = _json_from(text)
     except Exception:
         fix, _, u2 = call(MODEL_BRIEF, SYS_BRIEF,
-                          '아래 초안을 스키마에 맞는 JSON으로만 다시 출력해라.\n\n' + text[-12000:] + '\n\n' + SCHEMA,
-                          max_tokens=8000)
+                          '아래 초안을 스키마에 맞는 JSON으로만 다시 출력해라. 테마는 하나도 빼지 말 것.\n\n' + text[-40000:] + '\n\n' + SCHEMA,
+                          max_tokens=24000)
         usage['in'] += u2['in']; usage['out'] += u2['out']
         data = _json_from(fix)
     # 근거 URL 이 하나도 없는 출처는 검색 결과 목록으로 보강
