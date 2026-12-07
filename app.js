@@ -388,7 +388,13 @@ function bsTable(T) {
 function segView(seg) {
   if (!seg || seg.none || !seg.items || !seg.items.length) return '<div class="empty">10-K XBRL에 사업부문 매출 공시가 없거나 단일 부문입니다.</div>';
   const U = unitInfo(), cols = seg.cols, n = cols.length, li = n - 1;
-  const pos = seg.items.filter(it => isNum(it.rev[li]) && it.rev[li] > 0 && !/limination/i.test(it.name));
+  // 합계성 항목(Product 전체, Subtotal, 한 항목이 회사 매출의 90% 이상 등)은 구성비 계산에서 뺀다
+  const A = (S.co && S.co.annual) || {}, aIdx = {}; (A.cols || []).forEach((c, i) => aIdx[c] = i);
+  const coRev = c => { const i = aIdx[c]; return i != null && A.rows && A.rows.rev ? A.rows.rev[i] : null; };
+  const isAgg = (it, i) => /subtotal|total|합계|소계/i.test(it.name) ||
+    (seg.items.length > 2 && isNum(it.rev[i]) && isNum(coRev(cols[i])) && coRev(cols[i]) > 0 && it.rev[i] >= 0.9 * coRev(cols[i]));
+  seg.items.forEach(it => { it._agg = cols.some((c, i) => isAgg(it, i)); });
+  const pos = seg.items.filter(it => !it._agg && isNum(it.rev[li]) && it.rev[li] > 0 && !/limination/i.test(it.name));
   const tot = pos.reduce((a, it) => a + it.rev[li], 0);
   let comp = '';
   if (tot > 0) {
@@ -404,10 +410,10 @@ function segView(seg) {
   }
   let h = `<table class="ft"><thead><tr><th>${esc(seg.axis)} · ${esc(U.lab)}</th>${cols.map(c => `<th class="n">${esc(c)}</th>`).join('')}</tr></thead><tbody>`;
   for (const it of seg.items) {
-    h += `<tr class="em sep"><td title="${esc(it.name)}">${esc(it.name.length > 34 ? it.name.slice(0, 33) + '…' : it.name)}</td>${it.rev.map(v => `<td class="n">${money(v, U)}</td>`).join('')}</tr>`;
+    h += `<tr class="em sep"${it._agg ? ' style="opacity:.6"' : ''}><td title="${esc(it.name)}${it._agg ? ' (합계성 항목 — 구성비 제외)' : ''}">${esc(it.name.length > 34 ? it.name.slice(0, 33) + '…' : it.name)}${it._agg ? ' <span class="pill">합계</span>' : ''}</td>${it.rev.map(v => `<td class="n">${money(v, U)}</td>`).join('')}</tr>`;
     h += `<tr class="sub"><td>YoY</td>${it.rev.map((v, i) => `<td class="n">${i ? yoyCell(v, it.rev[i - 1]) : '<span class="dim">–</span>'}</td>`).join('')}</tr>`;
-    const tots = cols.map((c, i) => pos.reduce((a, x) => a + (isNum(x.rev[i]) && x.rev[i] > 0 ? x.rev[i] : 0), 0));
-    h += `<tr class="sub"><td>매출 비중</td>${it.rev.map((v, i) => `<td class="n">${isNum(v) && tots[i] > 0 ? (v / tots[i] * 100).toFixed(1) + '%' : '<span class="dim">–</span>'}</td>`).join('')}</tr>`;
+    const tots = cols.map((c, i) => seg.items.filter(x => !x._agg && !/limination/i.test(x.name)).reduce((a, x) => a + (isNum(x.rev[i]) && x.rev[i] > 0 ? x.rev[i] : 0), 0));
+    if (!it._agg) h += `<tr class="sub"><td>매출 비중</td>${it.rev.map((v, i) => `<td class="n">${isNum(v) && tots[i] > 0 ? (v / tots[i] * 100).toFixed(1) + '%' : '<span class="dim">–</span>'}</td>`).join('')}</tr>`;
     if (it.op) {
       h += `<tr><td style="padding-left:20px">영업이익</td>${it.op.map(v => `<td class="n">${money(v, U)}</td>`).join('')}</tr>`;
       h += `<tr class="sub"><td>OPM</td>${it.op.map((v, i) => `<td class="n">${marginCell(v, it.rev[i])}</td>`).join('')}</tr>`;
